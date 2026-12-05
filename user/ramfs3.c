@@ -2,7 +2,9 @@
 #include "abi.h"
 #include "fs.h"
 #include "fs3.h"
+#include "large_file.h"
 static struct fs3 volume;
+static struct large_files large;
 static uint8_t legacy_snapshot[FS_SNAPSHOT_SIZE];
 static bool read_sector(void *context, uint32_t sector, void *buffer) {
     (void)context;
@@ -44,6 +46,16 @@ int user_main(void) {
             }
             say("STORAGE LEGACY IMPORTED INTO V3\n");
         }
+        uint32_t sectors = storage_sector_count();
+        if (!sectors) {
+            say("ATA IDENTIFY FAILED\n");
+            return 4;
+        }
+        int large_mounted = large_files_mount(&large, 0, read_sector, sectors);
+        if (large_mounted > 0)
+            say("LARGE FILE SERVICE READY\n");
+        else if (large_mounted < 0)
+            say("LARGE FILE STORAGE CORRUPT - READS DISABLED\n");
         say("PERSISTENT FS3 FILE SERVICE READY\n");
     } else
         say("RAMFS SERVICE READY\n");
@@ -81,7 +93,12 @@ int user_main(void) {
         else if (persistent) {
             if (q.op == FS_QUIT)
                 r = (struct fs_message){.op = FS_QUIT, .status = -1};
-            else
+            else if (q.op == FS_LARGE_STAT || q.op == FS_LARGE_READ) {
+                if (volume.transaction && volume.transaction_client != sender)
+                    r = (struct fs_message){.op = q.op, .status = -16};
+                else
+                    large_files_handle(&large, &q, &r);
+            } else
                 fs3_handle_client(&volume, sender, &q, &r);
         } else if (transaction && transaction_client != sender)
             r = (struct fs_message){.op = q.op, .status = -16};

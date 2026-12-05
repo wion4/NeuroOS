@@ -1,5 +1,6 @@
 #include "file.h"
 #include "abi.h"
+#include "large_file.h"
 long nos_fs_request(struct fs_message *q, struct fs_message *r) {
     long n;
     while ((n = send_message(1, q, sizeof(*q))) == -11)
@@ -107,4 +108,44 @@ long nos_file_write(const char *name, const void *data, unsigned bytes) {
 }
 long nos_file_pwrite(const char *name, unsigned offset, const void *data, unsigned bytes) {
     return update(name, offset, data, bytes, false);
+}
+long nos_large_size(const char *name, uint64_t *size) {
+    struct fs_message q = {.op = FS_LARGE_STAT}, r;
+    if (!size || !name_copy(&q, name))
+        return -22;
+    long e = nos_fs_request(&q, &r);
+    if (e)
+        return e;
+    if (r.op != q.op || r.offset || r.size != 8)
+        return -5;
+    uint64_t value = 0;
+    for (unsigned i = 0; i < 8; ++i)
+        value |= (uint64_t)(uint8_t)r.data[i] << (8 * i);
+    *size = value;
+    return 0;
+}
+long nos_large_read(const char *name, uint64_t offset, void *buffer, unsigned bytes) {
+    struct fs_message q = {.op = FS_LARGE_READ}, r;
+    if (!name_copy(&q, name) || (bytes && !buffer) || bytes > LARGE_FILE_BLOCK)
+        return -22;
+    if (bytes > UINT64_MAX - offset)
+        return -75;
+    unsigned done = 0;
+    while (done < bytes) {
+        uint64_t position = offset + done;
+        for (unsigned i = 0; i < 8; ++i)
+            q.data[i] = (char)(position >> (8 * i));
+        q.size = bytes - done > 32 ? 32 : bytes - done;
+        long e = nos_fs_request(&q, &r);
+        if (e)
+            return e;
+        if (r.op != q.op || r.offset || r.size > q.size)
+            return -5;
+        for (unsigned i = 0; i < r.size; ++i)
+            ((char *)buffer)[done + i] = r.data[i];
+        done += r.size;
+        if (r.size < q.size)
+            break;
+    }
+    return done;
 }

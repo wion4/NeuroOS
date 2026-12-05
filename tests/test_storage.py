@@ -23,7 +23,8 @@ class StorageTests(unittest.TestCase):
             objects.append(str(obj))
         exports=('ata_reset','ata_violations','ata_completed_flushes','ata_test_read',
                  'ata_test_write','ata_test_flush','ata_test_ready','storage_load','storage_save',
-                 'ata_test_leave_transfer','storage_reset')
+                 'ata_test_leave_transfer','storage_reset','storage_sector_count',
+                 'storage_write_sector','ata_last_lba')
         subprocess.run([linker,'/dll','/noentry','/nodefaultlib',*objects,
                         *('/export:'+name for name in exports),'/out:'+str(target/'storage.dll')],check=True)
         cls.lib=c.CDLL(str(target/'storage.dll'))
@@ -35,6 +36,10 @@ class StorageTests(unittest.TestCase):
         cls.lib.storage_save.restype=c.c_bool
         cls.lib.ata_test_leave_transfer.restype=c.c_bool
         cls.lib.storage_reset.restype=c.c_bool
+        cls.lib.storage_sector_count.restype=c.c_uint32
+        cls.lib.storage_write_sector.argtypes=[c.c_uint32,c.c_void_p]
+        cls.lib.storage_write_sector.restype=c.c_bool
+        cls.lib.ata_last_lba.restype=c.c_uint32
     def test_drq_must_clear_before_next_command(self):
         self.lib.ata_reset(0)
         data=(c.c_uint16*256)(*(i^0x5a5a for i in range(256)))
@@ -67,6 +72,20 @@ class StorageTests(unittest.TestCase):
         self.assertTrue(self.lib.storage_reset())
         self.assertTrue(self.lib.ata_test_ready(False))
         self.assertTrue(self.lib.ata_test_flush())
+        self.assertEqual(self.lib.ata_violations(),0)
+    def test_identify_and_high_lba_do_not_alias_low_sectors(self):
+        self.lib.ata_reset(0)
+        self.assertEqual(self.lib.storage_sector_count(),0x7000000)
+        out=(c.c_uint16*256)()
+        for lba in (1<<24,(1<<25)+123,(1<<28)-1):
+            self.assertTrue(self.lib.ata_test_read(lba,out))
+            self.assertEqual(self.lib.ata_last_lba(),lba)
+            self.assertEqual(list(out),[(lba^(lba>>16)^i)&65535 for i in range(256)])
+        before=self.lib.ata_last_lba()
+        self.assertFalse(self.lib.ata_test_read(1<<28,out))
+        self.assertFalse(self.lib.ata_test_read(0xffffffff,out))
+        self.assertFalse(self.lib.storage_write_sector(131072,out))
+        self.assertEqual(self.lib.ata_last_lba(),before)
         self.assertEqual(self.lib.ata_violations(),0)
 
 if __name__=='__main__':unittest.main(verbosity=2)

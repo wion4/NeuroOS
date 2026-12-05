@@ -109,7 +109,7 @@ def build(test=False, fault=0):
         sources=['user/start.S','kernel/runtime.c',f'user/{app}.c']
         if app=='ramfs': sources+=['user/fs.c','user/storage.c']
         if app=='ramfs' and fs3:
-            sources.remove('user/ramfs.c');sources+=['user/ramfs3.c','user/fs3.c']
+            sources.remove('user/ramfs.c');sources+=['user/ramfs3.c','user/fs3.c','user/large_file.c']
         if installable:sources+=['user/file.c','user/heap.c','user/stdio.c']
         if app=='desktop':sources+=['user/file.c','user/heap.c','user/format.c','user/string.c','user/stdio.c',
                                     'user/text.c','user/keyboard.c','kernel/fs_policy.c']

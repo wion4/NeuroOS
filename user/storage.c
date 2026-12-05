@@ -48,7 +48,7 @@ static bool ready(bool data) {
     return false;
 }
 static bool sector(unsigned lba, void *buffer, bool write) {
-    if (port(2, 0x1f6, 0xe0) < 0)
+    if (lba >= (1u << 28) || port(2, 0x1f6, 0xe0 | (lba >> 24)) < 0)
         return false;
     settle();
     if (!ready(false))
@@ -79,9 +79,35 @@ static bool flush(void) {
 }
 bool storage_read_sector(uint32_t lba, void *buffer) { return sector(lba, buffer, false); }
 bool storage_write_sector(uint32_t lba, const void *buffer) {
+    /* Mutable filesystem owns only its original 64 MiB extent. */
+    if (lba >= 131072u)
+        return false;
     return sector(lba, (void *)buffer, true);
 }
 bool storage_flush(void) { return flush(); }
+uint32_t storage_sector_count(void) {
+    uint16_t identity[256];
+    if (port(2, 0x1f6, 0xe0) < 0)
+        return 0;
+    settle();
+    if (!ready(false) || port(2, 0x1f2, 0) < 0 || port(2, 0x1f3, 0) < 0 || port(2, 0x1f4, 0) < 0 ||
+        port(2, 0x1f5, 0) < 0 || port(2, 0x1f7, 0xec) < 0)
+        return 0;
+    settle();
+    if (!ready(true))
+        return 0;
+    for (unsigned i = 0; i < 256; ++i) {
+        long word = port(1, 0x1f0, 0);
+        if (word < 0)
+            return 0;
+        identity[i] = (uint16_t)word;
+    }
+    settle();
+    if (!ready(false) || !(identity[49] & (1u << 9)))
+        return 0;
+    uint32_t sectors = identity[60] | (uint32_t)identity[61] << 16;
+    return sectors > (1u << 28) ? (1u << 28) : sectors;
+}
 static void reset_delay(void) {
     uint64_t start = (uint64_t)call3(5, 0, 0, 0);
     /* Two PIT ticks guarantee >5 us assertion and >2 ms after clearing SRST. */

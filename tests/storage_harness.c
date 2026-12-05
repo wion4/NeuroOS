@@ -2,6 +2,8 @@
 #include "../user/storage.c"
 static unsigned registers[8], mode, words, phase, delay, latency, violations, completions;
 static uint64_t ticks;
+static unsigned last_lba;
+static bool identifying;
 static uint16_t disk[1024][256];
 enum { IDLE, TRANSFER_READ, TRANSFER_WRITE, FINISH_DATA, FLUSH };
 void ata_reset(unsigned behavior) {
@@ -10,9 +12,12 @@ void ata_reset(unsigned behavior) {
     mode = behavior;
     words = phase = delay = latency = violations = completions = 0;
     ticks = 0;
+    last_lba = 0;
+    identifying = false;
 }
 unsigned ata_violations(void) { return violations; }
 unsigned ata_completed_flushes(void) { return completions; }
+unsigned ata_last_lba(void) { return last_lba; }
 static unsigned status(void) {
     if (mode == 1)
         return 0x41; /* Error */
@@ -82,22 +87,26 @@ long call3(uint64_t call, uint64_t a, uint64_t b, uint64_t c) {
             return -1;
         }
         words = 0;
+        identifying = c == 0xec;
         if (c == 0xe7) {
             phase = FLUSH;
             delay = 12;
             latency = 3;
             return 0;
         }
-        if (c == 0x20 || c == 0x30) {
+        if (c == 0x20 || c == 0x30 || c == 0xec) {
             phase = c == 0x20 ? TRANSFER_READ : TRANSFER_WRITE;
+            if (identifying)
+                phase = TRANSFER_READ;
+            else
+                last_lba = registers[3] | registers[4] << 8 | registers[5] << 16 |
+                           (registers[6] & 15) << 24;
             delay = 8;
             return 0;
         }
         return -1;
     }
-    unsigned lba = registers[3] | registers[4] << 8 | registers[5] << 16;
-    if (lba >= 1024)
-        return -1;
+    unsigned lba = last_lba;
     if (port == 0x1f0 && (op == 1 || op == 3)) {
         if (delay || words >= 256 || (op == 1 && phase != TRANSFER_READ) ||
             (op == 3 && phase != TRANSFER_WRITE)) {
@@ -105,10 +114,15 @@ long call3(uint64_t call, uint64_t a, uint64_t b, uint64_t c) {
             return -1;
         }
         long value = 0;
-        if (op == 1)
-            value = disk[lba][words];
-        else
+        if (op == 1) {
+            if (identifying)
+                value = words == 49 ? (1u << 9) : words == 61 ? 0x700 : 0;
+            else
+                value = lba < 1024 ? disk[lba][words] : (uint16_t)(lba ^ (lba >> 16) ^ words);
+        } else if (lba < 1024)
             disk[lba][words] = (uint16_t)c;
+        else
+            return -1;
         if (++words == 256) {
             phase = FINISH_DATA;
             delay = 12;

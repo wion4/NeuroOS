@@ -1,4 +1,5 @@
 #include "fs_policy.h"
+#include "../user/large_file.h"
 /* Pure checks only: no IO, allocations, IPC or retained pointers. */
 static bool name_valid(const char name[16]) {
     if (!name[0] || name[0] == '.')
@@ -54,11 +55,13 @@ bool fs_scope_allows(const struct nos_file_scope *scope, const struct fs_message
                 return true;
         return false;
     }
-    unsigned need = q->op == FS_READ || q->op == FS_STAT        ? NOS_FILE_READ
-                    : q->op == FS_WRITE || q->op == FS_TRUNCATE ? NOS_FILE_WRITE
-                    : q->op == FS_CREATE                        ? NOS_FILE_CREATE
-                    : q->op == FS_DELETE                        ? NOS_FILE_DELETE
-                                                                : 0;
+    unsigned need =
+        q->op == FS_READ || q->op == FS_STAT || q->op == FS_LARGE_STAT || q->op == FS_LARGE_READ
+            ? NOS_FILE_READ
+        : q->op == FS_WRITE || q->op == FS_TRUNCATE ? NOS_FILE_WRITE
+        : q->op == FS_CREATE                        ? NOS_FILE_CREATE
+        : q->op == FS_DELETE                        ? NOS_FILE_DELETE
+                                                    : 0;
     if (!need || !name_valid(q->name))
         return false; /* No LIST, QUIT, client-close or unknown operations. */
     for (unsigned i = 0; i < scope->count; ++i)

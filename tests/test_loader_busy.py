@@ -35,7 +35,7 @@ try:
             '-mno-avx','-fno-builtin','-Wall','-Wextra','-Werror',*defines,
             '-c',str(ROOT/source),'-o',str(obj)],check=True)
         parts=['start','runtime']
-        if role=='ramfs': parts+=['fs','storage','fs3']
+        if role=='ramfs': parts+=['fs','storage','fs3','large_file']
         if role=='loader': parts+=['heap']
         if role=='desktop': parts+=['file']
         binary=folder/(role+'.nos')

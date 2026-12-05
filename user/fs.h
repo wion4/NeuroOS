@@ -33,5 +33,6 @@ bool storage_read_sector(uint32_t sector, void *buffer);
 bool storage_write_sector(uint32_t sector, const void *buffer);
 bool storage_flush(void);
 bool storage_reset(void);
+uint32_t storage_sector_count(void);
 void fs_handle(const struct fs_message *request, struct fs_message *response);
 #endif

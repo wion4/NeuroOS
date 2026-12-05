@@ -1,5 +1,6 @@
 """Build the normal kernel and package a UEFI-only El Torito boot ISO."""
 import hashlib
+import argparse
 import os
 import io
 from pathlib import Path
@@ -12,15 +13,21 @@ import pycdlib
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output', type=Path, help='Create a separate new ISO without replacing the working image')
+    args = parser.parse_args()
+    working = (neuro.ROOT / 'build/NeuroOS.iso').resolve()
+    output = args.output.resolve() if args.output else working
+    if output != working and output.exists():
+        raise SystemExit('Separate ISO already exists; choose a new output path.')
     os.environ.setdefault('NEUROOS_DESKTOP','1')
     if os.environ.get('NEUROOS_FS3_TEST')=='1':
         raise SystemExit('Experimental stress builds use their test ESP, not the working VM ISO.')
-    if any((neuro.ROOT / 'vmware').glob('*.vmx.lck')):
+    if output == working and any((neuro.ROOT / 'vmware').glob('*.vmx.lck')):
         raise SystemExit('Power off the NeuroOS VMware guest before rebuilding its ISO.')
     target = neuro.build()
     ai_demo=os.environ.get('NEUROOS_AI_DEMO')=='1'
     apps=('ramfs','fsclient','hello','filedemo','libcdemo','floatdemo','compiler','desktop','loader')+('airuntime','aiclient')*int(ai_demo)
-    output = neuro.ROOT / 'build/NeuroOS.iso'
     iso = pycdlib.PyCdlib()
     iso.new(interchange_level=3, joliet=3, rock_ridge='1.09', vol_ident='NEUROOS')
     iso.add_directory('/BOOT', rr_name='boot', joliet_path='/boot')
@@ -38,7 +45,11 @@ def main():
     iso.add_eltorito('/BOOT/EFI.IMG;1', bootcatfile='/BOOT/BOOT.CAT;1',
                     rr_bootcatname='boot.cat', joliet_bootcatfile='/boot/boot.cat',
                     platform_id=0xef, efi=True, boot_load_size=5760)
-    iso.write(str(output))
+    if output == working:
+        iso.write(str(output))
+    else:
+        with output.open('xb') as stream:
+            iso.write_fp(stream)
     iso.close()
     # Verify the payload really packaged is the normal kernel just built.
     check = pycdlib.PyCdlib()
