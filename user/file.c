@@ -1,6 +1,7 @@
 #include "file.h"
 #include "abi.h"
 #include "large_file.h"
+#include "vm.h"
 static long send_request(struct fs_message *q) {
     long n;
     while ((n = send_message(1, q, sizeof(*q))) == -11)
@@ -16,14 +17,20 @@ long nos_fs_request(struct fs_message *q, struct fs_message *r) {
     return n == sizeof(*r) ? r->status : n < 0 ? n : -5;
 }
 const char *nos_file_path(const char *path) {
-    if(!path)return 0;
-    while(path[0]=='/' || (path[0]=='.' && path[1]=='/')) {
-        if(path[0]=='/')++path;else path+=2;
+    if (!path)
+        return 0;
+    while (path[0] == '/' || (path[0] == '.' && path[1] == '/')) {
+        if (path[0] == '/')
+            ++path;
+        else
+            path += 2;
     }
     return path;
 }
 static bool name_copy(struct fs_message *q, const char *name) {
-    name=nos_file_path(name);if(!name)return false;
+    name = nos_file_path(name);
+    if (!name)
+        return false;
     unsigned n = 0;
     while (name[n] && n < 15) {
         q->name[n] = name[n];
@@ -184,4 +191,68 @@ long nos_large_read(const char *name, uint64_t offset, void *buffer, unsigned by
     for (unsigned i = 0; i < r.header.size; ++i)
         ((uint8_t *)buffer)[i] = r.data[i];
     return r.header.size;
+}
+long nos_vm_alloc(uint64_t bytes, struct nos_vm_region *out) {
+    if (!out)
+        return -22;
+    struct nos_vm_region request = {.bytes = bytes};
+    long result = call3(NOS_VM_SYSCALL, NOS_VM_ALLOC, (uintptr_t)&request, sizeof(request));
+    if (!result)
+        *out = request;
+    return result;
+}
+long nos_vm_query(uint64_t handle, struct nos_vm_region *out) {
+    if (!out)
+        return -22;
+    struct nos_vm_region request = {.handle = handle};
+    long result = call3(NOS_VM_SYSCALL, NOS_VM_QUERY, (uintptr_t)&request, sizeof(request));
+    if (!result)
+        *out = request;
+    return result;
+}
+long nos_vm_seal(uint64_t handle) { return call3(NOS_VM_SYSCALL, NOS_VM_SEAL, handle, 0); }
+long nos_vm_free(uint64_t handle) { return call3(NOS_VM_SYSCALL, NOS_VM_FREE, handle, 0); }
+long nos_large_map(const char *name, uint64_t offset, uint64_t bytes, struct nos_file_view *out) {
+    if (!out || !bytes)
+        return -22;
+    if (bytes > UINT64_MAX - offset)
+        return -75;
+    uint64_t length;
+    long error = nos_large_size(name, &length);
+    if (error)
+        return error;
+    if (offset > length || bytes > length - offset)
+        return -22;
+    struct nos_vm_region memory;
+    error = nos_vm_alloc(bytes, &memory);
+    if (error)
+        return error;
+    for (uint64_t done = 0; done < bytes;) {
+        unsigned count =
+            bytes - done > LARGE_FILE_BLOCK ? LARGE_FILE_BLOCK : (unsigned)(bytes - done);
+        long n =
+            nos_large_read(name, offset + done, (uint8_t *)(uintptr_t)memory.address + done, count);
+        if (n != (long)count) {
+            error = n < 0 ? n : -5;
+            goto failed;
+        }
+        done += count;
+    }
+    error = nos_vm_seal(memory.handle);
+    if (error)
+        goto failed;
+    memory.flags = 0;
+    *out = (struct nos_file_view){.memory = memory, .offset = offset, .bytes = bytes};
+    return 0;
+failed:
+    (void)nos_vm_free(memory.handle);
+    return error;
+}
+long nos_large_unmap(struct nos_file_view *view) {
+    if (!view)
+        return -22;
+    long error = nos_vm_free(view->memory.handle);
+    if (!error)
+        *view = (struct nos_file_view){0};
+    return error;
 }

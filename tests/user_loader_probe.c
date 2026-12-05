@@ -34,6 +34,7 @@ static long probe_call(uint64_t call, uint64_t a, uint64_t b, uint64_t c) {
 int user_main(const struct nos_loader_request *boot) {
     check(call3(20, 0, 0, 0) == -1);
     check(call3(21, 0, 0, 0) == -1);
+    check(call3(25, 0, 0, 0) == -1);
     check(call3(11, 0, 0, 0) == -1);
     check(call3(9, 3, 0x1f7, 0) == -1);
     check(call3(22, NOS_LOADER_COMMIT, 0, 64) == -16); /* No released snapshot. */

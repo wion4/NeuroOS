@@ -129,7 +129,8 @@ static bool file_server_task(const struct task *task) {
 }
 static void measure_native_job(void) {
     if (native_job.info.state == NOS_JOB_RUNNING && tasks[4].space.root) {
-        uint64_t pages = tasks[4].space.count + tasks[4].space.heap_pages;
+        uint64_t pages = tasks[4].space.count + tasks[4].space.heap_pages +
+                         tasks[4].space.region_pages + tasks[4].space.region_tables;
         if (pages > native_job.peak_pages)
             native_job.peak_pages = pages;
         native_job.cpu_ticks = tasks[4].ticks;
@@ -594,6 +595,46 @@ static void syscall(struct task *task) {
     case 22:
         f->rax = (uint64_t)loader_control(task, f->rdi, f->rsi, f->rdx);
         break;
+    case NOS_VM_SYSCALL: {
+        if (task->native_loader) {
+            f->rax = (uint64_t)-1;
+            break;
+        }
+        if (f->rdi == NOS_VM_SEAL || f->rdi == NOS_VM_FREE) {
+            f->rax = f->rdx                  ? (uint64_t)-22
+                     : f->rdi == NOS_VM_SEAL ? (uint64_t)user_region_seal(&task->space, f->rsi)
+                                             : (uint64_t)user_region_free(&task->space, f->rsi);
+        } else if (f->rdi == NOS_VM_ALLOC || f->rdi == NOS_VM_QUERY) {
+            struct nos_vm_region q, out;
+            if (f->rdx != sizeof(q)) {
+                f->rax = (uint64_t)-22;
+                break;
+            }
+            if (!user_check_write(&task->space, f->rsi, sizeof(q)) ||
+                !user_copy_from(&task->space, &q, f->rsi, sizeof(q))) {
+                f->rax = (uint64_t)-14;
+                break;
+            }
+            int error;
+            if (q.address || q.flags || q.reserved ||
+                (f->rdi == NOS_VM_ALLOC ? q.handle != 0 : q.bytes != 0))
+                error = -22;
+            else if (f->rdi == NOS_VM_ALLOC)
+                error = user_region_alloc(&task->space, q.bytes, &out);
+            else
+                error = user_region_query(&task->space, q.handle, &out);
+            if (!error && !user_copy_to(&task->space, f->rsi, &out, sizeof(out))) {
+                if (f->rdi == NOS_VM_ALLOC)
+                    (void)user_region_free(&task->space, out.handle);
+                error = -14;
+            }
+            f->rax = (uint64_t)error;
+        } else
+            f->rax = (uint64_t)-22;
+        if (current == 4)
+            measure_native_job();
+        break;
+    }
     case 21: {
         if (!task->desktop || current != 1) {
             f->rax = (uint64_t)-1;
@@ -1279,7 +1320,8 @@ bool process_run_file(const void *file, uint64_t size, const char *arguments, bo
     if (running || (file_access && !parked_server.space.root))
         goto done;
     uint64_t before = pmm_available(), entry;
-    uint64_t ai_pages_before = parked_ai.space.count + parked_ai.space.heap_pages;
+    uint64_t ai_pages_before = parked_ai.space.count + parked_ai.space.heap_pages +
+                               parked_ai.space.region_pages + parked_ai.space.region_tables;
     unsigned app = file_access ? 1 : 0;
     task_count = app + 1;
     budget = 1000;
@@ -1440,7 +1482,8 @@ bool process_run_file(const void *file, uint64_t size, const char *arguments, bo
         /* Authenticated kernel broker closes the user's logical session. */
         (void)process_file_request(&q, &r);
     }
-    uint64_t ai_pages_after = parked_ai.space.count + parked_ai.space.heap_pages;
+    uint64_t ai_pages_after = parked_ai.space.count + parked_ai.space.heap_pages +
+                              parked_ai.space.region_pages + parked_ai.space.region_tables;
     ok = ok && pmm_available() + ai_pages_after == before + ai_pages_before;
 done:
     interactive = false;

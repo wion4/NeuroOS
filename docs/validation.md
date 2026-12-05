@@ -1,5 +1,51 @@
 # Проверки NeuroOS
 
+## 2026-12-05 — v0.0.25, память и первые CPU-компоненты
+
+build/release-validation/result.json — PASS31 этапов desktop release suite.
+Добавлены test_vm_guest.py и boot self-test частных регионов. При29-м этапе
+исправлено условие тестовой нехватки RAM: удержания48МиБ оказалось недостаточно,
+64МиБ ребёнку ещё удавалось выделить. Controller теперь удерживает всю свою
+квоту64МиБ. После исправления VM healthy/cold/corrupt пройдены повторно с тем же
+собранным ядром; затем завершены последние два scoped GUI этапа. Уже успешные
+28 этапов сохранены. Это исправление fixture, не ослабление проверки OOM.
+
+В настоящем128МиБ госте проверены пользовательская VA1ТиБ, область64МиБ из
+разных физических серий, округление/нулевые страницы/8слотов/квота, приватность
+handles и родительских страниц. RW→RO, NX и unmap вызывают изолированные #PF14.
+Проверены настоящий частичный физический OOM с rollback и успешным меньшим
+запросом, Stop, live-region на desktop exit и точный общий PMM. Файловые окна
+читают диапазон за16ГиБ, защищают padding и освобождают память при CRC-ошибке.
+Исходные FS3 сохранены, sparse fixture23ГиБ физически91488256байт.
+[Контракт](memory-regions.md).
+
+Отдельно `test_strata_sk.py` — PASS5 host-тестов переносимого C decoder, включая
+все63488 конечных fp16 scale, ошибку в последнем блоке без изменения output,
+guards/length overflow/unsupported codes и реальные строки локальной модели.
+Побитный oracle использует Python packed planes и точные float32 округления,
+upstream C++ executable в этом сравнении не запускался. MIT notice сохранён.
+
+build/strata-sk-guest/result.json — PASS обычной ring3 `.nos` при128МиБ RAM.
+Из локального пака взято4136байт настоящих строк codecs3/4/5/6/8. Внутри гостя
+получены7168 float32 значений и побитно сравнены с независимым host reference.
+Чтение через scoped Read и sealed RO/NX окна, без права чтения — отказ.
+Healthy/cold, PMM и прежние FS3 прошли. Маленький fixture содержит только выбранные
+строки и проверочные значения, все файлы остаются в ignored build. Полная модель
+не скопирована и не запущена. Default OS/SDK decoder пока не линкуют; это отдельный
+вычислительный компонент, не inference. [Требования runtime](model-runtime.md).
+
+Clang21.1.8 -fstack-usage с production flags: syscall4904байта,
+process_run_file2888, paging_selftest2040 при kernel stack16384.
+Проверка стека — build/vm-stack-check/result.json. Рабочие VMware ISO/диск
+не использовались этими сценариями.
+
+Отдельный build/NeuroOS-0.0.25.iso4200448байт прошёл настоящую UEFI загрузку
+с виртуального CD при128МиБ до startup selftest/FS3/desktop. SHA-256
+5bf2c789465ebe3f3d2969dae7140eb2a20290c4bb7b02e20952b8ac6584fe97,
+отчёт build/checkpoint-iso-0.0.25/result.json. Повторная запись существующего
+output отклонена, hash рабочего ISO22 остался
+c464c0bbba557deec29ed22315fd156524e7c70a6e036026cf630c49a0c223e0.
+
 ## 2026-12-05 — v0.0.24, передача блоков
 
 Добавлены отдельные IPC входы23/24 с пределом8192байта, capability/session checks,

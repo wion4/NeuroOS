@@ -27,7 +27,7 @@ def main():
                      ['tests/test_job_control.py'],['tests/test_native_background.py'],
                      ['tests/test_native_recovery.py'],['tests/test_event_desktop.py'],
                      ['tests/test_loader.py'],['tests/test_loader_failure.py'],
-                     ['tests/test_loader_busy.py'],['tests/test_large_guest.py'],['tests/test_scoped_files.py'],
+                     ['tests/test_loader_busy.py'],['tests/test_large_guest.py'],['tests/test_vm_guest.py'],['tests/test_scoped_files.py'],
                      ['tests/test_scope_desktop.py']]
     if '--ai' in sys.argv:
         commands += [['tests/test_ai_guest.py'],['tests/test_ai_desktop.py'],['tests/test_ai_background.py'],

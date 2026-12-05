@@ -1,5 +1,6 @@
 #ifndef NEUROOS_PAGING_H
 #define NEUROOS_PAGING_H
+#include "../user/vm.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -16,7 +17,18 @@ bool paging_selftest(void);
 struct user_space {
     uint64_t root, owned[192];
     unsigned count, heap_pages;
+    uint64_t region_root;
+    unsigned region_pages, region_tables;
+    struct {
+        uint64_t handle, directory;
+        unsigned pages;
+        bool sealed;
+    } regions[NOS_VM_SLOTS];
 };
+int user_region_alloc(struct user_space *, uint64_t bytes, struct nos_vm_region *);
+int user_region_query(const struct user_space *, uint64_t handle, struct nos_vm_region *);
+int user_region_seal(struct user_space *, uint64_t handle);
+int user_region_free(struct user_space *, uint64_t handle);
 bool user_heap_resize(struct user_space *space, unsigned pages);
 bool user_space_create(struct user_space *space, const void *code, size_t bytes, uint64_t seed);
 void user_space_destroy(struct user_space *space);
