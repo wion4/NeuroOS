@@ -1,4 +1,4 @@
 #ifndef NEUROOS_VERSION_H
 #define NEUROOS_VERSION_H
-#define NEUROOS_VERSION "0.0.23"
+#define NEUROOS_VERSION "0.0.24"
 #endif

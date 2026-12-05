@@ -1,10 +1,14 @@
 #include "file.h"
 #include "abi.h"
 #include "large_file.h"
-long nos_fs_request(struct fs_message *q, struct fs_message *r) {
+static long send_request(struct fs_message *q) {
     long n;
     while ((n = send_message(1, q, sizeof(*q))) == -11)
         yield();
+    return n;
+}
+long nos_fs_request(struct fs_message *q, struct fs_message *r) {
+    long n = send_request(q);
     if (n < 0)
         return n;
     while ((n = receive_message(2, r, sizeof(*r))) == -11)
@@ -124,12 +128,9 @@ long nos_large_size(const char *name, uint64_t *size) {
     *size = value;
     return 0;
 }
-long nos_large_read(const char *name, uint64_t offset, void *buffer, unsigned bytes) {
-    struct fs_message q = {.op = FS_LARGE_READ}, r;
-    if (!name_copy(&q, name) || (bytes && !buffer) || bytes > LARGE_FILE_BLOCK)
-        return -22;
-    if (bytes > UINT64_MAX - offset)
-        return -75;
+static long large_read_legacy(struct fs_message q, uint64_t offset, void *buffer, unsigned bytes) {
+    struct fs_message r;
+    q.op = FS_LARGE_READ;
     unsigned done = 0;
     while (done < bytes) {
         uint64_t position = offset + done;
@@ -148,4 +149,39 @@ long nos_large_read(const char *name, uint64_t offset, void *buffer, unsigned by
             break;
     }
     return done;
+}
+long nos_large_read(const char *name, uint64_t offset, void *buffer, unsigned bytes) {
+    struct fs_message q = {.op = FS_LARGE_READ_BLOCK, .size = bytes};
+    if (!name_copy(&q, name) || (bytes && !buffer) || bytes > LARGE_FILE_BLOCK)
+        return -22;
+    if (bytes > UINT64_MAX - offset)
+        return -75;
+    if (!bytes)
+        return 0;
+    if (ipc_bulk_limit() < (long)sizeof(struct large_file_reply))
+        return large_read_legacy(q, offset, buffer, bytes);
+    for (unsigned i = 0; i < 8; ++i)
+        q.data[i] = (char)(offset >> (8 * i));
+    long n = send_request(&q);
+    if (n < 0)
+        return n;
+    struct large_file_reply r;
+    while ((n = receive_bulk(2, &r, sizeof(r))) == -11)
+        yield();
+    if (n < 0)
+        return n;
+    if (n < (long)sizeof(r.header) || r.header.op != q.op || r.header.offset)
+        return -5;
+    if (r.header.status) {
+        if (n != (long)sizeof(r.header) || r.header.size)
+            return -5;
+        if (r.header.status == -22 || r.header.status == -38)
+            return large_read_legacy(q, offset, buffer, bytes);
+        return r.header.status;
+    }
+    if (r.header.size > bytes || n != (long)(sizeof(r.header) + r.header.size))
+        return -5;
+    for (unsigned i = 0; i < r.header.size; ++i)
+        ((uint8_t *)buffer)[i] = r.data[i];
+    return r.header.size;
 }

@@ -5,6 +5,7 @@
 #include "large_file.h"
 static struct fs3 volume;
 static struct large_files large;
+static struct large_file_reply block_reply;
 static uint8_t legacy_snapshot[FS_SNAPSHOT_SIZE];
 static bool read_sector(void *context, uint32_t sector, void *buffer) {
     (void)context;
@@ -61,6 +62,8 @@ int user_main(void) {
         say("RAMFS SERVICE READY\n");
     for (;;) {
         struct fs_message q, r;
+        const void *response = &r;
+        size_t response_size = sizeof(r);
         uint64_t sender;
         long n = receive_wait_from(1, &q, sizeof(q), &sender);
         if (n == -11) {
@@ -93,10 +96,16 @@ int user_main(void) {
         else if (persistent) {
             if (q.op == FS_QUIT)
                 r = (struct fs_message){.op = FS_QUIT, .status = -1};
-            else if (q.op == FS_LARGE_STAT || q.op == FS_LARGE_READ) {
+            else if (q.op == FS_LARGE_STAT || q.op == FS_LARGE_READ ||
+                     q.op == FS_LARGE_READ_BLOCK) {
                 if (volume.transaction && volume.transaction_client != sender)
                     r = (struct fs_message){.op = q.op, .status = -16};
-                else
+                else if (q.op == FS_LARGE_READ_BLOCK) {
+                    large_files_block(&large, &q, &block_reply);
+                    r = block_reply.header;
+                    response = &block_reply;
+                    response_size = sizeof(r) + (r.status ? 0 : r.size);
+                } else
                     large_files_handle(&large, &q, &r);
             } else
                 fs3_handle_client(&volume, sender, &q, &r);
@@ -122,7 +131,8 @@ int user_main(void) {
             }
         } else
             fs_handle(&q, &r);
-        while ((n = send_message(2, &r, sizeof(r))) == -11)
+        while ((n = response_size > 64 ? send_bulk(2, response, response_size)
+                                       : send_message(2, response, response_size)) == -11)
             yield();
         if (n < 0)
             return 2;

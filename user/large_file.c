@@ -174,3 +174,31 @@ void large_files_handle(struct large_files *f, const struct fs_message *q, struc
     out->size = bytes;
     out->status = 0;
 }
+void large_files_block(struct large_files *f, const struct fs_message *q,
+                       struct large_file_reply *out) {
+    *out = (struct large_file_reply){.header = {.op = q->op, .status = -22}};
+    if (q->op != FS_LARGE_READ_BLOCK || q->size > LARGE_FILE_BLOCK)
+        return;
+    struct fs_message part = *q, response;
+    part.op = FS_LARGE_READ;
+    unsigned done = 0;
+    uint64_t position = get64((const uint8_t *)q->data);
+    do {
+        part.size = q->size - done > 32 ? 32 : q->size - done;
+        /* Preserve the rest of the original request for canonical validation. */
+        put64(part.data, position);
+        large_files_handle(f, &part, &response);
+        if (response.status) {
+            out->header.status = response.status;
+            return; /* Header size stays zero; no partial body is published. */
+        }
+        for (unsigned i = 0; i < response.size; ++i)
+            out->data[done + i] = (uint8_t)response.data[i];
+        done += response.size;
+        if (response.size < part.size)
+            break;
+        position += response.size;
+    } while (done < q->size);
+    out->header.status = 0;
+    out->header.size = done;
+}

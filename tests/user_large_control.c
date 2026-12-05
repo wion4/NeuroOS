@@ -64,6 +64,23 @@ int user_main(void) {
         id = start("corrupt", "weights.bin", NOS_FILE_READ);
         CHECK(id > 0);
         done((uint64_t)id, NOS_LAUNCH_EXITED);
+    } else if (mode[0] == 'm') {
+        id = start("max", "weights.bin", NOS_FILE_READ);
+        CHECK(id > 0);
+        done((uint64_t)id, NOS_LAUNCH_EXITED);
+    } else if (mode[0] == 'p') {
+        id = start("pending", "weights.bin", NOS_FILE_READ);
+        CHECK(id > 0);
+        uint64_t deadline = (uint64_t)call3(5, 0, 0, 0) + 500;
+        do {
+            poll((uint64_t)id);
+            if (contains(info.result.output, "BULK REPLY PENDING"))
+                break;
+            (void)call3(12, 1, 0, 0);
+        } while ((uint64_t)call3(5, 0, 0, 0) < deadline);
+        CHECK(info.state == NOS_JOB_RUNNING && contains(info.result.output, "BULK REPLY PENDING"));
+        CHECK(call3(20, NOS_JOB_CANCEL, (uint64_t)id, 0) == 0);
+        done((uint64_t)id, NOS_LAUNCH_CANCELLED);
     } else {
         struct desktop_launch_request plain = {0};
         text(plain.name, "large.nos");

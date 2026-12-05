@@ -12,6 +12,8 @@ from large_fixture import ROOT, SIZE, POSITIONS, append_fixture, pattern, pack
 import neuro
 
 READ = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_uint32, c.c_void_p)
+class BlockReply(c.Structure):
+    _fields_ = [('header', Message), ('data', c.c_ubyte * 4096)]
 
 
 class LargeFileTests(unittest.TestCase):
@@ -30,12 +32,14 @@ class LargeFileTests(unittest.TestCase):
             objects.append(str(obj))
         subprocess.run([linker, '/dll', '/noentry', '/nodefaultlib', *objects,
                         '/export:large_files_sizeof', '/export:large_files_mount',
-                        '/export:large_files_handle', '/out:' + str(cls.folder / 'large.dll')], check=True)
+                        '/export:large_files_handle', '/export:large_files_block',
+                        '/out:' + str(cls.folder / 'large.dll')], check=True)
         cls.lib = c.CDLL(str(cls.folder / 'large.dll'))
         cls.lib.large_files_sizeof.restype = c.c_size_t
         cls.lib.large_files_mount.argtypes = [c.c_void_p, c.c_void_p, READ, c.c_uint32]
         cls.lib.large_files_mount.restype = c.c_int
         cls.lib.large_files_handle.argtypes = [c.c_void_p, c.POINTER(Message), c.POINTER(Message)]
+        cls.lib.large_files_block.argtypes = [c.c_void_p, c.POINTER(Message), c.POINTER(BlockReply)]
         cls.path = cls.folder / 'large-test-only.img'
         with cls.path.open('wb') as stream:
             pack.make_sparse(stream)
@@ -114,6 +118,23 @@ class LargeFileTests(unittest.TestCase):
         self.assertEqual(self.request(offset=16 * 1024**3 + 32)[0].status, 0)
         self.assertEqual(len(self.reads), 9)
         self.assertLess(self.lib.large_files_sizeof(), 16384)
+
+    def test_bulk_block_and_corruption_publish_only_a_complete_reply(self):
+        q = Message(op=16, name=b'weights.bin', size=4096)
+        c.memmove(c.addressof(q) + Message.data.offset, struct.pack('<Q', 16 * 1024**3), 8)
+        r = BlockReply()
+        self.reads.clear()
+        self.lib.large_files_block(self.volume, c.byref(q), c.byref(r))
+        self.assertEqual((r.header.status, r.header.size), (0, 4096))
+        self.assertEqual(bytes(r.data), pattern(3))
+        self.assertEqual(len(self.reads), 9)
+        self.assertEqual(self.mount(), 1)
+        data_sector = pack.BASE // 512 + self.records[0]['start'] * 8
+        self.overrides[data_sector + 8] = b'x' + bytes(511)
+        c.memmove(c.addressof(q) + Message.data.offset, struct.pack('<Q', 4090), 8)
+        self.lib.large_files_block(self.volume, c.byref(q), c.byref(r))
+        self.assertEqual((r.header.status, r.header.size), (-5, 0))
+        self.assertEqual(c.string_at(c.addressof(r.header) + Message.data.offset, 32), bytes(32))
 
     def test_corruption_and_io_error_fail_closed_without_partial_reply(self):
         data_sector = pack.BASE // 512 + self.records[0]['start'] * 8

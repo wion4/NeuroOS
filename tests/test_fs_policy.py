@@ -77,7 +77,7 @@ class PolicyTests(unittest.TestCase):
     def test_every_right_combination_is_bound_to_its_name(self):
         for rights in range(1,16):
             s=scope(('file.txt',rights),('other',15))
-            for op,need in ((1,4),(2,2),(3,1),(4,8),(6,1),(8,2),(14,1),(15,1)):
+            for op,need in ((1,4),(2,2),(3,1),(4,8),(6,1),(8,2),(14,1),(15,1),(16,1)):
                 self.assertEqual(self.allowed(s,op),bool(rights&need),(rights,op))
                 self.assertFalse(self.allowed(s,op,'foreign'))
                 self.assertFalse(self.allowed(s,op,'File.txt'))
@@ -85,7 +85,7 @@ class PolicyTests(unittest.TestCase):
     def test_read_snapshot_cannot_commit_or_mutate(self):
         s=scope(('file.txt',1))
         for op in (10,12):self.assertTrue(self.allowed(s,op,'ignored'))
-        for op in (1,2,4,5,7,8,9,11,13,0,16,0xffffffff):
+        for op in (1,2,4,5,7,8,9,11,13,0,17,0xffffffff):
             self.assertFalse(self.allowed(s,op),op)
         for rights in (2,4,8):
             self.assertTrue(self.allowed(scope(('file.txt',rights)),11,'ignored'))
@@ -102,7 +102,7 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(self.lib.fs_scope_allows(c.byref(s),c.byref(q)))
     def test_private_loader_remains_read_only_for_exact_source(self):
         name=c.create_string_buffer(b'file.txt',16)
-        for op in range(17):
+        for op in range(18):
             q=Message(op=op,name=b'file.txt')
             self.assertEqual(self.lib.fs_loader_allows(name,c.byref(q)),op in (3,6,10,12))
             q.name=b'foreign'

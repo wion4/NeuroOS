@@ -16,6 +16,7 @@ Enter применяет, Esc возвращает в Programs без приме
 С 0.0.23 Read на имя также разрешает FS_LARGE_STAT/FS_LARGE_READ отдельного
 immutable хранилища. Одно короткое имя может существовать в обоих пространствах,
 это право охватывает оба. Write/Create/Delete доступа к новым чтениям не дают.
+С 0.0.24 тот же Read разрешает FS_LARGE_READ_BLOCK16.
 Формат, SDK и текущие ограничения — [large-files.md](large-files.md).
 
 Обычная кнопка file access в Programs включает/выключает выбранный режим.

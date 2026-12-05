@@ -17,6 +17,7 @@ def main():
     env=dict(os.environ,NEUROOS_DATA_DISK=str(disk))
     commands=[['tests/test_services.py'],['tests/test_format.py'],['tests/test_stdlib.py'],
               ['tests/test_storage.py'],['tests/test_fs3.py'],['tests/test_large_files.py'],
+              ['tests/test_large_sdk.py'],
               ['tests/test_journal.py'],['tests/test_fs_policy.py'],
               ['scripts/neuro.py','test','--memory','128']]
     commands += [['tests/test_shell.py',*mode] for mode in

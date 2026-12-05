@@ -1,14 +1,42 @@
 #include "../user/abi.h"
 #include "../user/file.h"
 #include "../user/large_file.h"
-static void check(bool ok) {
-    if (!ok) {
-        say("LARGE APP FAIL\n");
-        finish(99);
-    }
-}
+#define S1(x) #x
+#define S(x) S1(x)
+#define check(ok)                                                                                  \
+    do {                                                                                           \
+        if (!(ok)) {                                                                               \
+            say("LARGE APP FAIL " S(__LINE__) "\n");                                               \
+            finish(99);                                                                            \
+        }                                                                                          \
+    } while (0)
 static unsigned char expected(unsigned index, unsigned position) {
     return (unsigned char)(position * 13 + index * 29 + 7);
+}
+static void bulk_wire(void) {
+    struct fs_message q = {.op = FS_LARGE_READ_BLOCK, .name = "weights.bin", .size = 4096};
+    uint64_t position = UINT64_C(16) << 30;
+    for (unsigned i = 0; i < 8; ++i)
+        q.data[i] = (char)(position >> (i * 8));
+    struct large_file_reply r;
+    check(ipc_bulk_limit() == NOS_IPC_BULK_LIMIT);
+    check(send_message(1, &q, 65) == -22);
+    check(send_bulk(1, &q, 65) == -1);
+    check(send_bulk(1, &q, NOS_IPC_BULK_LIMIT + 1) == -22);
+    check(send_bulk(4, &q, sizeof(q)) == -1);
+    long n;
+    while ((n = send_bulk(1, &q, sizeof(q))) == -11)
+        yield();
+    check(n == 0);
+    while ((n = receive_message(2, &r, 64)) == -11)
+        yield();
+    check(n == -90);
+    check(receive_bulk(2, (void *)UINT64_C(0x400000), sizeof(r)) == -14);
+    check(receive_bulk(2, &r, 64) == -90);
+    check(receive_bulk(2, &r, sizeof(r)) == sizeof(r));
+    check(r.header.op == FS_LARGE_READ_BLOCK && !r.header.status && r.header.size == 4096);
+    for (unsigned i = 0; i < 4096; ++i)
+        check(r.data[i] == expected(3, i));
 }
 int user_main(const char *args) {
     const uint64_t size = UINT64_C(23) * 1024 * 1024 * 1024 + 73;
@@ -26,6 +54,38 @@ int user_main(const char *args) {
         check(nos_large_size("weights.bin", &length) == 0 && length == size);
         check(nos_large_read("weights.bin", 0, data, 32) == -5);
         check(nos_large_size("weights.bin", &length) == -5);
+    } else if (args[0] == 'm') {
+        static uint8_t payload[NOS_IPC_BULK_LIMIT + 2];
+        struct fs_message q = {.op = FS_LARGE_READ_BLOCK, .name = "weights.bin", .size = 4096};
+        long n;
+        while ((n = send_message(1, &q, sizeof(q))) == -11)
+            yield();
+        check(n == 0);
+        while ((n = receive_message(2, payload + 1, 64)) == -11)
+            yield();
+        check(n == -90);
+        payload[0] = 0xa5;
+        payload[sizeof(payload) - 1] = 0x5a;
+        check(receive_bulk(2, payload + 1, NOS_IPC_BULK_LIMIT - 1) == -90);
+        check(receive_bulk(2, payload + 1, NOS_IPC_BULK_LIMIT + 1) == -22);
+        check(receive_bulk(2, (void *)UINT64_C(0x400000), NOS_IPC_BULK_LIMIT) == -14);
+        check(receive_bulk(2, payload + 1, NOS_IPC_BULK_LIMIT) == NOS_IPC_BULK_LIMIT);
+        check(payload[0] == 0xa5 && payload[sizeof(payload) - 1] == 0x5a);
+        for (unsigned i = 0; i < NOS_IPC_BULK_LIMIT; ++i)
+            check(payload[i + 1] == (uint8_t)(i * 17 + 3));
+    } else if (args[0] == 'p') {
+        struct fs_message q = {.op = FS_BEGIN}, r;
+        check(nos_fs_request(&q, &r) == 0);
+        q = (struct fs_message){.op = FS_LARGE_READ_BLOCK, .name = "weights.bin", .size = 4096};
+        long n;
+        while ((n = send_message(1, &q, sizeof(q))) == -11)
+            yield();
+        check(n == 0);
+        check(receive_wait(2, &r, sizeof(r)) == sizeof(r));
+        check(r.op == FS_LARGE_READ_BLOCK && r.status == -11 && !r.size);
+        say("BULK REPLY PENDING\n");
+        for (;;)
+            (void)call3(19, 1000, 0, 0);
     } else {
         check(nos_large_size("weights.bin", &length) == 0 && length == size);
         check(nos_large_size("empty.bin", &length) == -1);
@@ -72,6 +132,7 @@ int user_main(const char *args) {
         check(nos_fs_request(&q, &r) == -22);
         q = (struct fs_message){.op = FS_ABORT};
         check(nos_fs_request(&q, &r) == 0);
+        bulk_wire();
     }
     say("LARGE APP PASS\n");
     return 0;

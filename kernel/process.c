@@ -3,6 +3,7 @@
 #include "../user/desktop.h"
 #include "../user/fs.h"
 #include "../user/loader.h"
+#include "../user/ipc.h"
 #include "alloc.h"
 #include "display.h"
 #include "exceptions.h"
@@ -35,6 +36,7 @@ struct task {
     uint64_t wake_tick;
     uint64_t fs_session, reply_session;
     unsigned reply_endpoint;
+    unsigned wait_call;
     bool fs_broker, reply_control, native_loader, fs_scoped, reply_create_probe;
     struct nos_file_scope fs_scope;
 };
@@ -96,7 +98,7 @@ static unsigned automatic_restarts, fault_after_io;
 static bool restart_limit_reported;
 void process_filesystem_fault_after_io(unsigned operations) { fault_after_io = operations; }
 struct message {
-    uint8_t data[64];
+    uint8_t data[NOS_IPC_BULK_LIMIT];
     uint64_t size, sender;
     uint64_t reply_session;
     unsigned reply_endpoint;
@@ -245,29 +247,44 @@ static void syscall(struct task *task) {
     }
     case 7:
     case 8:
-    case 16: {
-        bool send = call == 7;
+    case 16:
+    case NOS_IPC_SEND_BULK:
+    case NOS_IPC_RECEIVE_BULK: {
+        bool send = call == 7 || call == NOS_IPC_SEND_BULK;
+        bool wait = call == 16 || call == NOS_IPC_RECEIVE_BULK;
+        bool bulk = call == NOS_IPC_SEND_BULK || call == NOS_IPC_RECEIVE_BULK;
+        if (call == NOS_IPC_RECEIVE_BULK && f->rdi == UINT64_MAX) {
+            f->rax = f->rsi || f->rdx ? (uint64_t)-22 : NOS_IPC_BULK_LIMIT;
+            break;
+        }
         if (!permits(task, f->rdi, send ? SEND : RECEIVE)) {
             ++denied;
             f->rax = (uint64_t)-1;
             break;
         }
         struct endpoint *ep = &endpoints[task->caps[f->rdi].endpoint];
-        if (f->rdx > 64) {
+        if (f->rdx > (bulk ? NOS_IPC_BULK_LIMIT : 64)) {
             f->rax = (uint64_t)-22;
             break;
         }
-        if (call == 16 && !user_check_write(&task->space, f->rsi, (size_t)f->rdx)) {
+        if (wait && !user_check_write(&task->space, f->rsi, (size_t)f->rdx)) {
             ++bad_pointers;
             f->rax = (uint64_t)-14;
             break;
         }
         if (send) {
             bool fs_reply = file_server_task(task) && f->rdi == 2;
+            /* The FS request wire is still 64 bytes. Large replies use the
+             * separate receive entry point; oversize requests cannot strand
+             * the existing server behind an unreceivable queue entry. */
+            if (ep == &endpoints[0] && file_server_task(&tasks[ep->owner]) && f->rdx > 64) {
+                f->rax = task->fs_scoped || task->native_loader ? (uint64_t)-1 : (uint64_t)-22;
+                break;
+            }
             if (fs_reply && (task->reply_control || (native_job.info.state == NOS_JOB_CLOSING &&
                                                      task->reply_session == native_job.info.id))) {
                 struct fs_message reply;
-                if (f->rdx != sizeof(reply) ||
+                if (f->rdx < sizeof(reply) || (task->reply_control && f->rdx != sizeof(reply)) ||
                     !user_copy_from(&task->space, &reply, f->rsi, sizeof(reply))) {
                     f->rax = (uint64_t)-14;
                     break;
@@ -372,15 +389,17 @@ static void syscall(struct task *task) {
             m->size = f->rdx;
             ++ep->count;
             ++sent;
-            if (fs_reply && f->rdx == 64) {
+            if (fs_reply) {
                 task->ipc_idle = true; /* The trusted server has finished this request. */
                 task->reply_create_probe = false;
             }
         } else {
             if (!ep->count) {
                 f->rax = (uint64_t)(producer_alive(ep) ? -11 : -32);
-                if (call == 16 && (long)f->rax == -11)
+                if (wait && (long)f->rax == -11) {
+                    task->wait_call = (unsigned)call;
                     task->state = WAITING;
+                }
                 break;
             }
             struct message *m = &ep->queue[ep->head];
@@ -645,7 +664,7 @@ static struct cpu_context *choose_next(void) {
                 struct endpoint *ep = &endpoints[tasks[i].caps[tasks[i].context.rdi].endpoint];
                 if (ep->count || !producer_alive(ep)) {
                     tasks[i].state = READY;
-                    tasks[i].context.rax = 16;
+                    tasks[i].context.rax = tasks[i].wait_call;
                     syscall(&tasks[i]);
                 }
             }
@@ -677,17 +696,18 @@ static struct cpu_context *choose_next(void) {
     process_leave(saved_kernel_rsp);
 }
 static void purge_native_requests(void) {
-    struct message keep[8];
     unsigned count = 0;
     for (unsigned i = 0; i < endpoints[0].count; ++i) {
-        struct message m = endpoints[0].queue[(endpoints[0].head + i) % 8];
-        if (m.sender != native_job.info.id && !m.control)
-            keep[count++] = m;
+        unsigned from = (endpoints[0].head + i) % 8;
+        if (endpoints[0].queue[from].sender != native_job.info.id &&
+            !endpoints[0].queue[from].control) {
+            unsigned to = (endpoints[0].head + count) % 8;
+            if (from != to)
+                endpoints[0].queue[to] = endpoints[0].queue[from];
+            ++count;
+        }
     }
-    endpoints[0].head = 0;
     endpoints[0].count = count;
-    for (unsigned i = 0; i < count; ++i)
-        endpoints[0].queue[i] = keep[i];
     endpoints[4].head = endpoints[4].count = 0;
 }
 static void finish_native_job(void) {
