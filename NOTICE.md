@@ -10,6 +10,11 @@ The following bundled components retain their own licenses and notices:
 * TinyCC: `vendor/tinycc/COPYING`, `vendor/tinycc/README`, and source notices.
   The complete pinned upstream source and local port/build recipes are included.
 * musl floating-point conversion: `vendor/musl-1.2.5/COPYRIGHT` and source notices.
+* musl v1.2.5 `fmaf.c`, originating in FreeBSD, retains David Schultz's
+  two-clause BSD notice in `vendor/musl-1.2.5/fmaf.c`. The private SSE2 adapter
+  and renamed build are described in `ports/strata/README.md`.
+* Adapted Strata packed-weight CPU routines: `ports/strata/LICENSE.upstream`
+  (MIT), pinned provenance and limits in `ports/strata/README.md`.
 
 These third-party licenses are not replaced or restricted by the statement
 about the original NeuroOS code above. Build tools/emulators and virtual-machine

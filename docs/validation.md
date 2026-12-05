@@ -1,5 +1,34 @@
 # Проверки NeuroOS
 
+## 2026-12-06 — v0.0.26, packed dot/matvec
+
+Новые целевые проверки пройдены, весь35-этапный release runner заново не запускался.
+Последний полный31-этапный прогон —0.0.25. Ядро/сервисы изменились только номером
+версии. Новые math объекты линкуются в отдельные проверочные `.nos`.
+
+Host6 PASS без пропусков:49693 тройки FMA с точным integer oracle и исходным
+CPU reference, validation/overflow/environment/атомарные ошибки, реальные tiles
+и128-строчные generated tiles всех пяти codecs. Три directly compiled upstream
+файла сверены с Git objects pinned commit, только CRLF нормализованы. Software
+fmaf получена из musl1.2.5, SHA-256
+e5baf54228b74b036da629902d811f9f57de26133a03ce290879b5ec6de04433,
+с сохранённым FreeBSD/David Schultz BSD notice и частным SSE2 fenv adapter.
+
+Настоящая `.nos` при128МиБ вычислила20 результатов пяти tiles из16544байт локальных
+весов, побитно совпавших с независимой Python арифметикой и неизменённым C++ CPU
+reference.68 FMA edge cases прошли в госте; проверены yield, scoped RO window,
+Read denial, healthy/cold, PMM и прежние FS3. Generated вариант также PASS.
+Старый native decoder после выделения общего helper прошёл повторно с реальными
+строками и предыдущим ABI. Raw math stack не требует AVX/XSAVE.
+Максимальные собственные frames с native flags — matvec1816байт, decoder1112,
+FMA16, static; build/strata-numeric-stack/result.json.
+
+Отчёты — build/strata-matvec-tests/result.json, build/strata-matvec-guest/result.json
+и result-generated.json, build/strata-sk-guest/result.json. Сохранены исходные
+модели, рабочий VMware ISO/диск0.0.22 и отдельный ISO0.0.25. Полная модель внутри
+ОС ещё не запущена. Следующий шаг — FWHT/SwiGLU и полный routed expert.
+[Контракт](numeric-runtime.md).
+
 ## 2026-12-05 — v0.0.25, память и первые CPU-компоненты
 
 build/release-validation/result.json — PASS31 этапов desktop release suite.

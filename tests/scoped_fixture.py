@@ -3,7 +3,7 @@ from pathlib import Path
 import subprocess
 ROOT=Path(__file__).resolve().parents[1]
 
-def compile_scoped_test(neuro,target,folder,source,role):
+def compile_scoped_test(neuro,target,folder,source,role,extra_objects=()):
     clang=neuro.tool('CLANG','clang',[r'C:\Program Files\LLVM\bin\clang.exe'])
     linker=neuro.tool('LD_LLD','ld.lld',[r'C:\Program Files\LLVM\bin\ld.lld.exe'])
     obj=folder/(role+'.o')
@@ -14,6 +14,7 @@ def compile_scoped_test(neuro,target,folder,source,role):
     binary=folder/(role+'.nos')
     subprocess.run([linker,'-nostdlib','-static','-s','-z','max-page-size=16','--build-id=none',
         '-T',str(ROOT/'user/linker.ld'),str(target/f'{role}-start.o'),
-        str(target/f'{role}-runtime.o'),str(target/f'{role}-file.o'),str(obj),'-o',str(binary)],check=True)
+        str(target/f'{role}-runtime.o'),str(target/f'{role}-file.o'),str(obj),
+        *map(str,extra_objects),'-o',str(binary)],check=True)
     content=bytearray(binary.read_bytes());content[7]=0x4e;content[8]=1
     return bytes(content)

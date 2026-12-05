@@ -33,8 +33,15 @@ format strata_v1.2, geometry q4_lite, qwen4_moe, hidden2048, vocab248320,
 в7168 float32 значений через scoped Read и RO/NX окна. Каждый бит совпал с
 независимым host reference. Cold boot, отказ без Read, старые FS3 и PMM сохранены.
 Отчёты — build/strata-sk-guest/result.json и отдельный host unittest из5 тестов.
-Это ещё не dot/matmul, полный forward или inference. Штатный SDK/OS payload
+Это описание этапа0.0.25, без полного forward или inference. Штатный SDK/OS payload
 пока не линкуют decoder, он собран в отдельную проверочную `.nos`.
+
+С0.0.26 добавлены packed dot/matvec и программная FMA на SSE2. Проверены49693
+FMA тройки точной целочисленной арифметикой, исходный CPU C++ reference собран
+без изменений и сверяет реальные/генерированные tiles побитно. Внутри `.nos`
+получены20 выходов пяти настоящих матриц из16544байт весов;68 специальных FMA,
+yield, cold boot, Read denial и PMM/FS3 прошли. Следующие компоненты — FWHT128,
+SwiGLU и полный routed expert. [Контракт и ограничения](numeric-runtime.md).
 
 | Секция | Смещение | Длина, байт |
 |---|---:|---:|
@@ -63,11 +70,10 @@ sidecar по прежней установке. Его layout и реально�
 для этого пака. Есть отдельные CPU reference функции экспертов и parser;
 они сами не выполняют полный проход модели.
 
-Следующий этап после decoder — dot/matmul реальных строк и проверка численной
-арифметики, порядка накопления и FMA относительно закреплённого upstream CPU
-reference, затем тот же расчёт обычной `.nos` через read-only окна. Текущая
-проверка decoder использует отдельный Python oracle, не запуск upstream C++.
-Далее остальные операции GDN/attention/hyperconnections, PLE и tokenizer.
+Dot/matvec, порядок накопления и FMA выполнены в0.0.26 относительно закреплённого
+upstream CPU reference и в обычной `.nos`. Сравнение decoder этапа0.0.25 было
+отдельным Python oracle. Следом идут FWHT/SwiGLU/полный эксперт, затем остальные
+операции GDN/attention/hyperconnections, PLE и tokenizer.
 Выбирать библиотеки
 и объём C++ runtime следует по фактическим зависимостям перенесённых компонентов.
 Сейчас native loader/изменяемый FS сохраняют прежний предел executable1МиБ,

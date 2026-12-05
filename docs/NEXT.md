@@ -6,10 +6,45 @@
 структурированные системные интерфейсы. Промежуточный API и генератор текста
 по отдельности эту цель не завершают. Продолжать ограниченными проверяемыми
 этапами, сохранять данные и сообщать конкретные препятствия. Обучение и замена
-весов не запрашивались. Текущий проверенный checkpoint 0.0.25; рабочая VMware-машина и её ISO
+весов не запрашивались. Текущий код 0.0.26; рабочая VMware-машина и её ISO
 пока 0.0.22. Нативный запуск полной модели ещё предстоит.
 
-## Частная память и окна — 0.0.25
+## CPU dot/matvec — 0.0.26
+
+ports/strata/matvec.c — packed tile до128строк, тот же32-lane порядок накопления
+и butterfly, codecs3/4/5/6/8. Вынесен общий unpack helper, старый decoder повторно
+прошёл host5 и actual native healthy/cold. FMA — неизменённый musl1.2.5/FreeBSD
+fmaf.c с сохранённым BSD notice, собирается как strata_fmaf с частным SSE2 fenv.
+RNE, masked exceptions, FTZ/DAZ off обязательны; входы проверяются, любая ошибка
+сохраняет output. Матрицы крупнее128строк обрабатываются несколькими tiles.
+
+Host unittest6 PASS без пропусков,49693 точных integer FMA cases, overflow и
+неверная FP environment. Исходный q4_moe_cpu.cpp собран без изменений с имеющимися
+MSVC14.29 и WinSDK19041, сверены3 файла с pinned Git objects (только CRLF).
+NEUROOS_STRATA_SOURCE указывает на workspace work/strata-native-source,
+NEUROOS_MODEL_PACK на исходный Balanced-abliterated.strata. Defaults/overrides
+oracle в tests/strata_numeric.py. Native матрицы —16544байта настоящих весов,
+5 tiles/20 результатов,68 FMA cases; все биты совпали с integer Python oracle
+и исходным C++. Проверены yield, Read denial, cold boot, PMM и FS3. Generated
+вариант также PASS; его report сохранён как result-generated.json рядом с real.
+Текущий real report — build/strata-matvec-guest/result.json, host —
+build/strata-matvec-tests/result.json. Никаких фоновых проверок не оставлять.
+
+Общий release runner теперь35 этапов с новыми host/native numeric tests.
+Полный31-этапный прогон относится к0.0.25, новые целевые проверки —0.0.26;
+весь35-этапный прогон заново не запускался. Ядро/службы изменились только строкой
+версии, math объекты линкуются в тестовую `.nos`, не default OS payload/SDK.
+Отдельный ISO остаётся проверенной0.0.25, рабочий VMware ISO/диск0.0.22.
+
+Следующий ограниченный шаг — FWHT128 и SwiGLU/exp в точном порядке q4_codec.hpp,
+затем float-path полного expert_forward с S_xd и матрицами gate/up/down.
+Проверять pinned CPU reference на одном настоящем slab около1,3–2,6МиБ,
+потом `.nos` через scoped RO окно, с замером времени/CPU budget перед расширением.
+Не копировать всю модель ради этого теста. Далее полный forward, PLE/tokenizer,
+runtime и действия через службы/сеть. Цель остаётся активной, inference ещё нет.
+Контракт — numeric-runtime.md, требования модели — model-runtime.md.
+
+## Частная память и окна — завершённый этап 0.0.25
 
 Syscall25 ALLOC/QUERY/SEAL/FREE, descriptor32байта. До8 частных RW/NX регионов,
 64МиБ суммарно, база VA1ТиБ, шаг1ГиБ. SEAL необратимо RO/NX, FREE снимает mapping.
@@ -46,8 +81,7 @@ GPU; CPU-only верхнего CMake не означает готовый пол
 float32 значений, побитно совпавших с отдельным Python oracle. Guest healthy/cold,
 отказ без Read и PMM/FS3 сохранены; build/strata-sk-guest/result.json passed.
 Штатный SDK/OS payload decoder пока не линкуют, полного inference нет.
-Следующий ограниченный шаг — dot/matmul реальных строк, численные проверки FMA
-и накопления с закреплённым upstream CPU reference, потом тот же расчёт в `.nos`.
+Планировавшиеся здесь dot/matvec/FMA выполнены в0.0.26 выше.
 После этого остальные блоки полного forward, PLE/tokenizer, нативный controller
 и сеть. Проверенные размеры, ограничения и источники — model-runtime.md.
 Не объявлять запуск одного codec или считывание metadata интеграцией нейронки.
